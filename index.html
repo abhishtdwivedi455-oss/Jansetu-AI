@@ -1,0 +1,72 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JanSetu AI prototype</title>
+<style>
+:root{--bg:#eaf0f1;--ink:#12242e;--teal:#0b6e6e;--saf:#e8a317;--red:#b3261e;--card:#fff;--mut:#5b6b73;--line:#cdd8db}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans Devanagari","Segoe UI",system-ui,sans-serif}
+header{padding:18px 24px;border-bottom:4px solid var(--saf);background:var(--ink);color:#fff}
+header h1{margin:0;font-size:22px}header p{margin:2px 0 0;color:#b9c8cd;font-size:14px}
+main{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:20px;padding:20px;max-width:1200px;margin:auto}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+section{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px}
+h2{font-size:17px;margin:0 0 10px}
+textarea,input{width:100%;padding:10px;border:1px solid var(--line);border-radius:4px;font:inherit;margin-bottom:8px}
+button{font:inherit;padding:8px 14px;border:0;border-radius:4px;background:var(--teal);color:#fff;cursor:pointer}
+button.alt{background:#fff;color:var(--ink);border:1px solid var(--ink)}button.bad{background:var(--red)}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--saf);outline-offset:1px}
+.chips button{font-size:13px;padding:4px 10px;margin:0 6px 6px 0}
+.readback{border-left:5px solid var(--saf);background:#fff8e6;padding:10px 12px;margin:10px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.case{border-top:1px solid var(--line);padding:10px 0}.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:var(--line);margin-right:6px}
+.tag.emergency,.tag.escalated,.tag.human_alert{background:var(--red);color:#fff}.tag.high,.tag.needs_human{background:var(--saf)}
+.tag.filed,.tag.resolved,.tag.in_progress{background:var(--teal);color:#fff}
+small,.mut{color:var(--mut);font-size:13px}.log{font-size:13px;max-height:220px;overflow:auto}
+</style></head><body>
+<header><h1>JanSetu AI</h1><p>The agent does the work. The citizen says yes. The officer approves.</p></header>
+<main>
+<section aria-label="Citizen">
+<h2>Citizen (phone or CSC operator)</h2>
+<div class="chips"><small>Try:</small>
+<button class="alt" data-t="मेरे गांव में पिछले तीन दिनों से बिजली नहीं आ रही है और शिकायत करने के बाद भी कोई कार्रवाई नहीं हुई।" data-l="Rampur, Block Nayagarh">Outage (Hindi)</button>
+<button class="alt" data-t="गांव में 10 दिन से बिजली नहीं है" data-l="Rampur, Block Nayagarh">10-day outage</button>
+<button class="alt" data-t="खुला तार गिरा है, करंट है" data-l="Rampur, Block Nayagarh">Live wire</button>
+<button class="alt" data-t="kuch kharab hai, madad chahiye" data-l="Rampur, Block Nayagarh">Unclear</button></div>
+<textarea id="t" rows="4" placeholder="Speak or type the complaint (voice input is simulated by text here)"></textarea>
+<input id="l" placeholder="Village / block (asked, never silently detected)">
+<input id="p" placeholder="Phone (synthetic)" value="9876543210">
+<div class="row"><button onclick="send()">Prepare my complaint</button></div>
+<div id="out"></div>
+<hr><h2>Demo controls</h2>
+<div class="row"><button class="alt" onclick="conn(true)">Connector down</button><button class="alt" onclick="conn(false)">Connector up</button>
+<button class="alt" onclick="sweep(3)">Retry queue, skip 3 days</button></div>
+</section>
+<section aria-label="Officer"><h2>Officer desk</h2><div id="cases"><span class="mut">No complaints yet.</span></div>
+<h2 style="margin-top:18px">Audit trail</h2><div id="audit" class="log"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);let cur=null;
+document.querySelectorAll('.chips button').forEach(b=>b.onclick=()=>{$('t').value=b.dataset.t;$('l').value=(b.dataset.t.includes('kuch')?'':b.dataset.l)});
+const api=(u,m='POST',b)=>fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined}).then(r=>r.json());
+async function send(){
+ const c=await api('/api/draft','POST',{client_id:crypto.randomUUID(),text:$('t').value,location:$('l').value,phone:$('p').value});
+ cur=c;const u=c.understanding;let h='';
+ if(c.status=='awaiting_consent')h=`<div class="readback"><b>Please confirm:</b><br>${c.summary}<div class="row" style="margin-top:8px"><button onclick="consent(true)">Yes, file it (press 1)</button><button class="alt" onclick="consent(false)">No (press 2)</button></div></div>`;
+ else if(c.status=='needs_info')h=`<div class="readback">One more detail needed: <b>${u.missing.join(', ')}</b>. Add it above and try again.</div>`;
+ else if(c.status=='needs_human')h=`<div class="readback">We could not understand this well enough to route it. A human operator will call you back. Nothing was filed.</div>`;
+ else if(c.status=='human_alert')h=`<div class="readback" style="border-color:var(--red)">Possible danger. A human has been alerted now. Stay away from the wire.</div>`;
+ $('out').innerHTML=h;refresh();
+}
+async function consent(y){const c=await api(`/api/${cur.id}/consent?yes=${y}`);
+ $('out').innerHTML=y?(c.status=='queued'?`<div class="readback">Received. Filing is pending and will retry. Nothing is lost.</div>`:`<div class="readback">Filed. Your tracking ID: <b>${c.ticket}</b>. Updates by SMS. Reply STOP to erase your data. <button class="alt" onclick="stop()">STOP</button></div>`):'<div class="readback">Cancelled. Your data was erased.</div>';refresh();}
+async function stop(){await api(`/api/${cur.id}/withdraw`);$('out').innerHTML='<div class="readback">Consent withdrawn. Personal data erased.</div>';refresh();}
+const conn=async d=>{await api('/api/admin/connector?down='+d);refresh()};
+const sweep=async n=>{await api('/api/admin/sweep?fast_forward_days='+n);refresh()};
+const off=async(id,a)=>{await api(`/api/${id}/officer`,'POST',{action:a});refresh()};
+async function refresh(){
+ const cs=await api('/api/cases','GET');
+ $('cases').innerHTML=cs.length?cs.map(c=>{const u=c.understanding;return `<div class="case"><span class="tag ${c.status}">${c.status}</span><span class="tag ${u.priority}">${u.priority}</span>${c.incident?`<span class="tag">${c.incident.id}</span>`:''}
+ <b>${u.department||'Unrouted'}</b> <small>conf ${u.confidence} · ${c.location||'no location'} · ${c.phone||'erased'}</small><br><small>${c.summary}</small>
+ ${['filed','in_progress','escalated'].includes(c.status)?`<div class="row" style="margin-top:6px"><button onclick="off('${c.id}','approve')">Approve</button><button class="alt" onclick="off('${c.id}','reassign')">Reassign</button><button class="alt" onclick="off('${c.id}','resolve')">Resolve</button></div>`:''}</div>`}).join(''):'<span class="mut">No complaints yet.</span>';
+ const a=await api('/api/audit','GET');$('audit').innerHTML=a.map(e=>`<div><b>${e.actor}</b> ${e.event} <small>${e.detail||''}</small></div>`).join('');
+}
+refresh();
+</script></body></html>
