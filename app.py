@@ -135,4 +135,6 @@ def cases(): return [view(json.loads(r[0])) for r in db.execute("select data fro
 def audit_log():
     return [dict(ts=r[0], cid=r[1], actor=r[2], event=r[3], detail=r[4]) for r in db.execute("select * from audit order by rowid desc limit 40")]
 @app.get("/")
-def home(): return FileResponse("static/index.html")
+def home(): return FileResponse("index.html")
+
+
